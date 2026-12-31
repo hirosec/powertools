@@ -7,6 +7,9 @@
 	powershell -ep bypass -f check-EUVD_v2.ps1 -latest
 
 	powershell -ep bypass -f check-EUVD_v2.ps1 -vendor "red hat"
+	
+	
+	powershell -ep bypass -f check-EUVD_v2.ps1 -cve_id CVE-2026-20079
 
 	powershell -ep bypass -f check-EUVD_v2.ps1 -XALL
 	
@@ -81,10 +84,10 @@
 		
 		
 		# Copy curent version to Archive Folder 
-		Copy-Item -Path $Script_ORIGINAL -Destination $(Join-Path -Path $ARCHIVE_PATH -ChildPath $Script_BACKUP)
+		Move-Item -Path $Script_ORIGINAL -Destination $(Join-Path -Path $ARCHIVE_PATH -ChildPath $Script_BACKUP) -Force
 		
 		# Rename Script from Update to Original
-		Rename-Item -Path $Script_UPDATE -NewName $Script_ORIGINAL
+		Rename-Item -Path $Script_UPDATE -NewName $Script_ORIGINAL -Force
 		
 #>
 
@@ -95,6 +98,7 @@ param (
 	[switch] $latest,
 	[switch] $upgrade,
 	[string] $vendor = $null,
+	[string] $cve_id = $null,
 	[int] $daysBack  = 3,
 	[int] $fromScore = 8,
 	[int] $maxAge    = 20       # Offline file in minutes
@@ -471,6 +475,42 @@ Function Get-Latest-Offline-ENISA-JSON {
 	}
 }
 
+
+Function Get-CVE4ENISA {
+	param (
+		$cve_id = "CVE-2026-20279"
+	)
+	
+	
+	
+	$URL = "https://euvdservices.enisa.europa.eu/api/search?text=$cve_id"
+	$data = Invoke-RestMethod -Uri $URL
+		
+		
+		
+	$idCVE            = grep-CVE $data.items.aliases		
+	$datePublished    = $(format-Date($data.items.datePublished))
+	$vendor           = $($data.items.enisaIdProduct[0].Product.Vendor.Name)
+	$product      	  = $($data.items.enisaIdProduct[0].Product.Name) -replace "^(.{40}).*$", '${1}'
+	$description      = $data.items.description 
+	$description      = $description.Substring(0, [math]::Min(120, $description.Length))
+	$description      = $description -replace "`r|`n", " "	
+	
+
+	[PSCustomObject]@{
+		cveID          	= $idCVE
+		id             	= $data.items.id
+		datePublished  	= $datePublished
+		vendor         	= $vendor
+		product        	= $product
+		baseScore  		= $data.items.baseScore
+		description    	= $description
+		orig           	= "European Union Agency for Cybersecurity (ENISA)"
+	}
+}
+
+
+
 #########################################################################################################
 #########################################################################################################
 ### MAIN
@@ -494,6 +534,8 @@ If ($version) {
 	Write-Host "`n[+] Version         : $scriptVersion - MD5: $((Get-FileHash -Algorithm MD5 -Path $scriptName).Hash) - Size: $($($fileInfo.Length) | Convert-Size ) - Line(s): $nbLines"
 	
 	Check-LatestScriptVersion
+	
+	Write-Host "`n"
 	
 	exit
 }
@@ -519,6 +561,21 @@ If ($showVendorList) {
 	
 	exit
 }
+
+
+If (! [string]::IsNullOrEmpty($cve_id)) {
+	
+	$data = Get-CVE4ENISA  $cve_id
+	$data | FL *
+	
+	exit
+}
+
+
+
+
+
+
 
 # Update Vendor List and Excluded Vendor:ProductList
 Get-OnlineVendorList
