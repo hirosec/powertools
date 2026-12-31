@@ -1,5 +1,5 @@
 <#
-	# LAST CHANGED 2026/10/16
+	# LAST CHANGED 2026/12/30
 	
 	
 	powershell -ep bypass -f check-EUVD_v2.ps1
@@ -77,13 +77,14 @@
 		foreach ($line in $data -split "`n") { If ($line -like "*scriptVersion*") { Write-Host "[+] $line"; break }}
 		
 		# Download Latest version from GitHub
-		## !!!! Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $Script_UPDATE   !!!!!
+		Invoke-WebRequest -UseBasicParsing -Uri $updateScriptURL -OutFile $Script_UPDATE
 		
 		
 		# Copy curent version to Archive Folder 
 		Copy-Item -Path $Script_ORIGINAL -Destination $(Join-Path -Path $ARCHIVE_PATH -ChildPath $Script_BACKUP)
 		
-		## !!!! Rename-Item -Path $Script_UPDATE -NewName $Script_ORIGINAL
+		# Rename Script from Update to Original
+		Rename-Item -Path $Script_UPDATE -NewName $Script_ORIGINAL
 		
 #>
 
@@ -92,13 +93,14 @@ param (
 	[switch] $version,
 	[switch] $showVendorList,
 	[switch] $latest,
+	[switch] $upgrade,
 	[string] $vendor = $null,
 	[int] $daysBack  = 3,
 	[int] $fromScore = 8,
 	[int] $maxAge    = 20       # Offline file in minutes
 )
 
-$scriptVersion					= "v2.2 - 2026/10/16"
+$scriptVersion					= "v2.3 - 2026/12/30"
 $updateScriptURL             	= "https://raw.githubusercontent.com/hirosec/powertools/refs/heads/main/scripts/check-EUVD_v2.ps1"
 
 $api_ENISA                  	= "https://euvdservices.enisa.europa.eu/api/search?size=100&page=PAGE&fromScore=FROMSCORE&fromDate=FROMDATE"
@@ -137,10 +139,19 @@ Function Check-LatestScriptVersion {
 		$hash = [System.Security.Cryptography.MD5]::Create().ComputeHash($bytes)
 		$md5 = [BitConverter]::ToString($hash) -replace '-', ''
  
+		## Count exact number of line(s) - ignore empty trailing lines !!!
+		# Remove trailing empty or whitespace-only lines
+
+		$lines = $($WebResponse -split "`n")
+		$nbLines =  $lines.Length
+		while ($nbLines -gt 0 -and [string]::IsNullOrWhiteSpace($lines[$nbLines - 1])) {
+			$nbLines--
+		}
+ 
 		foreach ($line in $WebResponse -split "`n") {
-			If ($line -like "*scriptVersion*") {
+			If ($line.StartsWith('$scriptVersion					= ')) {
 				$tempStr = [regex]::matches($line,'(?<=\").+?(?=\")').value
-				Write-Host "[+] Latest    : $tempStr - MD5: $md5 - Size: $($($bytes.Length) | Convert-Size )" -ForeGroundColor Yellow
+				Write-Host "[+] Latest          : $tempStr - MD5: $md5 - Size: $($($bytes.Length) | Convert-Size ) - Line(s): $nbLines" -ForeGroundColor Yellow
 				return $null
 			}
 		}	 
@@ -151,30 +162,47 @@ Function Check-LatestScriptVersion {
 }
 
 
+
+
+# Create backup of current file and download new binary
+
 Function Launch-ScriptUpgrade {
-	# Create backup of current file and download new binary
+	param (
+		[string] $scriptFilename
+	)
+	
 		
 	$ARCHIVE_PATH    = "Script_Archive"
 	$Script_ORIGINAL = "check-EUVD_v2.ps1"
 	$Script_UPDATE   = "check-EUVD_v2_UPDATE_$(Get-Date -f 'yyyyMMdd').ps1"
 	$Script_BACKUP   = "check-EUVD_v2_BACKUP_$(Get-Date -f 'yyyyMMdd').ps1"
 		
-	$updateScriptURL = "https://raw.githubusercontent.com/hirosec/powertools/refs/heads/main/scripts/check-EUVD_v2.ps1"
-
-
-
 		
 	# Check Offline version
-	Write-Host "`n[+] Current Offline Version" -ForeGroundColor Yellow
-	$data = GC $Script_ORIGINAL
+	
+	$data = GC $scriptFilename
 
-	foreach ($line in $data -split "`n") { If ($line.StartsWith('$scriptVersion')) { Write-Host "[+] $line"; break }}
+	foreach ($line in $data -split "`n") { 
+		If ($line.StartsWith('$scriptVersion					= ')) { 
+			$tmpVersionStr = $($line |%{$_.split('"')[1]})
+			Write-Host "[+] Current Offline Version : [$tmpVersionStr]"
+			break 
+		}
+	}
 	
 	
 	# Check Online Version
-	Write-Host "`n[+] GitHub Online Version" -ForeGroundColor Yellow
 	$WebResponse = (Invoke-WebRequest $updateScriptURL -UseBasicParsing -Headers @{"Cache-Control"="no-cache"}).Content
-	foreach ($line in $WebResponse -split "`n") { If ($line.StartsWith('$scriptVersion')) { Write-Host "[+] $line"; break }}
+	
+	foreach ($line in $WebResponse -split "`n") { 
+		If ($line.StartsWith('$scriptVersion')) { 
+			$tmpVersionStr = $($line |%{$_.split('"')[1]})
+			Write-Host "[+] GitHub Online Version   : [$tmpVersionStr]" 
+			break 
+		}
+	}
+		
+	return	
 		
 	# Download Latest version from GitHub
 	## !!!! Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $Script_UPDATE   !!!!!
@@ -447,23 +475,40 @@ Function Get-Latest-Offline-ENISA-JSON {
 #########################################################################################################
 ### MAIN
 
-
-Write-Host ""
-
-Launch-ScriptUpgrade
-
-exit
-
-
-	
 If ($version) {
 	$scriptName = $MyInvocation.MyCommand.Name
 	$fileInfo = Get-Item $scriptName
 	
-	Write-Host "`n[+] Script     : $scriptName"
-	Write-Host "`n[+] Version   : $scriptVersion - MD5: $((Get-FileHash -Algorithm MD5 -Path $scriptName).Hash) - Size: $($($fileInfo.Length) | Convert-Size )"
+	## Count exact number of line(s) - ignore empty trailing lines !!!
+	# Remove trailing empty or whitespace-only lines
+
+	$lines = @(Get-Content -LiteralPath $scriptName)
+	$nbLines = $lines.Count
+
+	while ($nbLines -gt 0 -and [string]::IsNullOrWhiteSpace($lines[$nbLines - 1])) {
+		$nbLines--
+	}	
+	
+	
+	Write-Host "`n[+] Script Filename : $scriptName"
+	Write-Host "`n[+] Version         : $scriptVersion - MD5: $((Get-FileHash -Algorithm MD5 -Path $scriptName).Hash) - Size: $($($fileInfo.Length) | Convert-Size ) - Line(s): $nbLines"
 	
 	Check-LatestScriptVersion
+	
+	exit
+}
+
+
+If ($upgrade) {
+	Write-Host "`n[+] WARNING - Launch online script upgrade ....".PadRight($Host.UI.RawUI.WindowSize.Width,' ') -ForeGroundColor Yellow -BackgroundColor Red
+	
+	$scriptInvocationName = $MyInvocation.MyCommand.Name
+	$fileInfo             = Get-Item $scriptInvocationName
+	Write-Host "`n[+] Script Filename         : $scriptInvocationName"
+	
+	
+	
+	Launch-ScriptUpgrade -scriptFilename  $scriptInvocationName
 	
 	exit
 }
