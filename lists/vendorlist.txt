@@ -14,6 +14,7 @@ GitLab
 Grafana
 Hashicorp
 HCLSoftware
+HCL Software
 Hitachi
 IBM
 Jenkins Project
